@@ -22,7 +22,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdio.h>
+#include <string.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -32,7 +33,9 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define ADXL345_ADDR          (0x53 << 1) // 0xA6, l'adresse décalée pour HAL
+#define ADXL345_REG_POWER_CTL 0x2D
+#define ADXL345_REG_DATAX0    0x32
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -41,6 +44,8 @@
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
+I2C_HandleTypeDef hi2c1;
+
 UART_HandleTypeDef huart3;
 
 PCD_HandleTypeDef hpcd_USB_OTG_FS;
@@ -92,6 +97,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART3_UART_Init(void);
 static void MX_USB_OTG_FS_PCD_Init(void);
+static void MX_I2C1_Init(void);
 void StartDefaultTask(void *argument);
 void StartIMU_Driver(void *argument);
 void StartDownSampling(void *argument);
@@ -137,6 +143,7 @@ int main(void)
   MX_GPIO_Init();
   MX_USART3_UART_Init();
   MX_USB_OTG_FS_PCD_Init();
+  MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
 
   /* USER CODE END 2 */
@@ -248,6 +255,40 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+}
+
+/**
+  * @brief I2C1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_I2C1_Init(void)
+{
+
+  /* USER CODE BEGIN I2C1_Init 0 */
+
+  /* USER CODE END I2C1_Init 0 */
+
+  /* USER CODE BEGIN I2C1_Init 1 */
+
+  /* USER CODE END I2C1_Init 1 */
+  hi2c1.Instance = I2C1;
+  hi2c1.Init.ClockSpeed = 100000;
+  hi2c1.Init.DutyCycle = I2C_DUTYCYCLE_2;
+  hi2c1.Init.OwnAddress1 = 0;
+  hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+  hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+  hi2c1.Init.OwnAddress2 = 0;
+  hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+  hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+  if (HAL_I2C_Init(&hi2c1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN I2C1_Init 2 */
+
+  /* USER CODE END I2C1_Init 2 */
+
 }
 
 /**
@@ -407,11 +448,49 @@ void StartDefaultTask(void *argument)
 void StartIMU_Driver(void *argument)
 {
   /* USER CODE BEGIN StartIMU_Driver */
-  /* Infinite loop */
-  for(;;)
-  {
-    osDelay(1);
-  }
+	uint8_t power_ctl_val = 0x08; // Valeur pour sortir le capteur de veille
+	  uint8_t raw_data[6];
+	  int16_t x, y, z;
+
+	  // Buffer pour stocker le texte à envoyer
+	  char uart_buf[64];
+	  uint16_t msg_len;
+
+	  // 1. Initialisation du capteur
+	  if (HAL_I2C_Mem_Write(&hi2c1, ADXL345_ADDR, ADXL345_REG_POWER_CTL, 1, &power_ctl_val, 1, 100) == HAL_OK) {
+	      msg_len = snprintf(uart_buf, sizeof(uart_buf), "ADXL345 initialise avec succes !\r\n");
+	  } else {
+	      msg_len = snprintf(uart_buf, sizeof(uart_buf), "Erreur : ADXL345 non detecte.\r\n");
+	  }
+	  // Envoi du message d'initialisation via HAL
+	  HAL_UART_Transmit(&huart3, (uint8_t*)uart_buf, msg_len, HAL_MAX_DELAY);
+
+	  /* Infinite loop */
+	  for(;;)
+	  {
+	    // 2. Lecture des 6 octets de données
+	    if (HAL_I2C_Mem_Read(&hi2c1, ADXL345_ADDR, ADXL345_REG_DATAX0, 1, raw_data, 6, 100) == HAL_OK)
+	    {
+	        // 3. Reconstitution des axes sur 16 bits
+	        x = (raw_data[1] << 8) | raw_data[0];
+	        y = (raw_data[3] << 8) | raw_data[2];
+	        z = (raw_data[5] << 8) | raw_data[4];
+
+	        // 4. Formatage du texte dans le buffer
+	        msg_len = snprintf(uart_buf, sizeof(uart_buf), "X: %6d | Y: %6d | Z: %6d\r\n", x, y, z);
+
+	        // 5. Envoi des données formatées sur le port série
+	        HAL_UART_Transmit(&huart3, (uint8_t*)uart_buf, msg_len, HAL_MAX_DELAY);
+	    }
+	    else
+	    {
+	        msg_len = snprintf(uart_buf, sizeof(uart_buf), "Erreur de lecture I2C\r\n");
+	        HAL_UART_Transmit(&huart3, (uint8_t*)uart_buf, msg_len, HAL_MAX_DELAY);
+	    }
+
+	    // Pause de 100ms gérée par FreeRTOS
+	    osDelay(100);
+	  }
   /* USER CODE END StartIMU_Driver */
 }
 
